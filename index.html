@@ -85,7 +85,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 (function(){
 var bgc=document.getElementById('bgc'),ink=document.getElementById('ink'),wrap=document.getElementById('wrap');
 var bx=bgc.getContext('2d'),ix=ink.getContext('2d');
-var objs=[],redo=[],hist=[],sel=[],clip=[],selMode=null,selBox=null,drag=null,pasteN=0,lastPk='',tool='pen',color='#1d2a2f',cur=null,confirmClear=false,dpr=1,W=0,H=0;
+var objs=[],redo=[],hist=[],D={},lastV=0,undoS=[],redoS=[],seq=0,sel=[],clip=[],selMode=null,selBox=null,drag=null,pasteN=0,lastPk='',tool='pen',color='#1d2a2f',cur=null,confirmClear=false,dpr=1,W=0,H=0;
 var COLORS=['#1d2a2f','#1f5f8b','#c0392b','#2e8b57','#e08a1e','#ffffff'];
 var cols=document.getElementById('cols');
 COLORS.forEach(function(c,i){var b=document.createElement('button');b.className='sw'+(i===0?' on':'');b.style.background=c;b.setAttribute('aria-label','Цвет '+c);b.onclick=function(){color=c;[].forEach.call(cols.children,function(x){x.classList.remove('on')});b.classList.add('on')};cols.appendChild(b)});
@@ -142,13 +142,11 @@ function graph(o,c){
 }
 function render(){
  ix.setTransform(1,0,0,1,0,0);ix.clearRect(0,0,ink.width,ink.height);
- var all=objs.concat(cur?[cur]:[]);
- if(hasOthers){ix.drawImage(oc,0,0);mx.setTransform(1,0,0,1,0,0);mx.clearRect(0,0,mc.width,mc.height);applyView(mx,dpr);paint(all,mx);ix.drawImage(mc,0,0)}
- else{applyView(ix,dpr);paint(all,ix)}
- applyView(ix,dpr);Object.keys(live).forEach(function(k){if(live[k])stroke(live[k],ix)});
+ applyView(ix,dpr);paint(objs,ix);if(cur)paint([cur],ix);
+ Object.keys(live).forEach(function(k){if(live[k])stroke(live[k],ix)});
  drawSel();sync();
 }
-function sync(){document.getElementById('undo').disabled=!hist.length;document.getElementById('redo').disabled=!redo.length;document.getElementById('selcp').disabled=!sel.length;document.getElementById('seldl').disabled=!sel.length;document.getElementById('selpa').disabled=!clip.length}
+function sync(){document.getElementById('undo').disabled=!undoS.length;document.getElementById('redo').disabled=!redoS.length;document.getElementById('selcp').disabled=!sel.length;document.getElementById('seldl').disabled=!sel.length;document.getElementById('selpa').disabled=!clip.length}
 var view={s:1,x:0,y:0},ptrs={},gest=null,panning=null,spaceDown=false,lt=0,vq=0,zl=document.getElementById('zl');
 function applyView(c,k){c.setTransform(k*view.s,0,0,k*view.s,k*view.x,k*view.y)}
 function toWorld(e){var r=ink.getBoundingClientRect();return [(e.clientX-r.left-view.x)/view.s,(e.clientY-r.top-view.y)/view.s]}
@@ -181,7 +179,7 @@ ink.addEventListener('pointermove',function(e){
  else{cur.x2=p[0];cur.y2=p[1];if((e.shiftKey||cur.t==='sq')&&cur.t!=='line'&&cur.t!=='circ'){var dd=Math.max(Math.abs(cur.x2-cur.x1),Math.abs(cur.y2-cur.y1));cur.x2=cur.x1+Math.sign(cur.x2-cur.x1)*dd;cur.y2=cur.y1+Math.sign(cur.y2-cur.y1)*dd}}
  render();sendLive();
 });
-function end(){if(!cur)return;commit();objs.push(cur);cur=null;redo=[];render();persist(true)}
+function end(){if(!cur)return;var o=cur;cur=null;o.id=nid();act([[o.id,o]])}
 function up(e){delete ptrs[e.pointerId];if(Object.keys(ptrs).length<2)gest=null;if(panning&&panning.id===e.pointerId){panning=null;ink.style.cursor=(tool==='hand'||spaceDown)?'grab':''}selUp();end()}
 ink.addEventListener('pointerup',up);ink.addEventListener('pointercancel',up);
 ink.addEventListener('wheel',function(e){e.preventDefault();var r=ink.getBoundingClientRect(),k=e.deltaMode===1?16:(e.deltaMode===2?r.height:1),dy=Math.max(-150,Math.min(150,e.deltaY*k));if(!dy)return;zoomAt(Math.exp(-dy*(e.ctrlKey?0.01:0.0022)),e.clientX-r.left,e.clientY-r.top)},{passive:false});
@@ -193,20 +191,17 @@ document.addEventListener('keydown',function(e){var t=e.target.tagName;if(e.code
 document.addEventListener('keyup',function(e){if(e.code==='Space'){spaceDown=false;ink.style.cursor=tool==='hand'?'grab':''}});
 document.getElementById('tools').addEventListener('click',function(){ink.style.cursor=tool==='hand'?'grab':''});
 
-function commit(){hist.push(objs.slice());if(hist.length>200)hist.shift();redo=[]}
-function undo(){if(!hist.length)return;redo.push(objs);objs=hist.pop();sel=[];render();persist(true)}
-function redoF(){if(!redo.length)return;hist.push(objs);objs=redo.pop();sel=[];render();persist(true)}
 document.getElementById('undo').onclick=undo;document.getElementById('redo').onclick=redoF;
 var cl=document.getElementById('clear');
 function resetClear(){confirmClear=false;cl.textContent='Очистить'}
-cl.onclick=function(){if(!confirmClear){confirmClear=true;cl.textContent='Точно очистить?';setTimeout(resetClear,3000);return}commit();objs=[];sel=[];resetClear();render();persist()};
+cl.onclick=function(){if(!confirmClear){confirmClear=true;cl.textContent='Точно очистить?';setTimeout(resetClear,3000);return}act(objs.map(function(o){return [o.id,null]}));sel=[];resetClear();render();persist()};
 document.getElementById('plot').onclick=function(){
  var e=document.getElementById('fx').value.trim(),er=document.getElementById('err');er.textContent='';
  if(!e){er.textContent='Введите функцию, например sin(x)';return}
  try{var f=fn(e),t=f(1);if(typeof t!=='number')throw 0}catch(x){er.textContent='Не удалось разобрать формулу';return}
  var S=Math.round(Math.min(380,W-24,H-24)/view.s);
  var n=objs.filter(function(o){return o.t==='graph'}).length*18;
- commit();objs.push({t:'graph',e:e,s:S,x:(W/2-view.x)/view.s-S/2+n,y:(H/2-view.y)/view.s-S/2+n,color:color==='#ffffff'&&bgKind()!=='chalk'?'#1f5f8b':color,dark:bgKind()==='chalk'});redo=[];render();persist();
+ var gg=({t:'graph',e:e,s:S,x:(W/2-view.x)/view.s-S/2+n,y:(H/2-view.y)/view.s-S/2+n,color:color==='#ffffff'&&bgKind()!=='chalk'?'#1f5f8b':color,dark:bgKind()==='chalk'});gg.id=nid();act([[gg.id,gg]]);
 };
 document.getElementById('fx').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('plot').click()});
 document.getElementById('bg').onchange=function(){drawBg(bx,dpr);if(rid)bgChanged();
@@ -267,43 +262,34 @@ var oc=document.createElement('canvas'),mc=document.createElement('canvas'),ox=o
 var bgSel=document.getElementById('bg'),bt=document.getElementById('bt'),noteEl=document.getElementById('note'),panel=document.getElementById('panel'),lnk=document.getElementById('lnk'),lmsg=document.getElementById('lmsg'),lst=document.getElementById('lst'),cp=document.getElementById('cp');
 function note(t){noteEl.textContent=t}
 function paint(list,c){list.forEach(function(o){o.t==='graph'?graph(o,c):stroke(o,c)})}
-function rebuildOthers(){
- var ks=Object.keys(others);hasOthers=ks.some(function(k){return others[k].length});ox.setTransform(1,0,0,1,0,0);ox.clearRect(0,0,oc.width,oc.height);
- ks.forEach(function(k){var t=document.createElement('canvas');t.width=oc.width;t.height=oc.height;var x=t.getContext('2d');applyView(x,dpr);paint(others[k],x);ox.drawImage(t,0,0)});
- render();
-}
+function rebuildOthers(){render()}
 function layer2(S,light){
- var f=document.createElement('canvas');f.width=Math.round(W*S);f.height=Math.round(H*S);var fx=f.getContext('2d');
- Object.keys(others).map(function(k){return others[k]}).concat([objs]).forEach(function(list){
-  var c=document.createElement('canvas');c.width=f.width;c.height=f.height;var x=c.getContext('2d');applyView(x,S);
-  list.forEach(function(o){var m=light&&o.color==='#ffffff'?'#1d2a2f':o.color;if(o.t==='graph')graph(Object.assign({},o,{color:m,dark:light?false:o.dark}),x);else stroke(Object.assign({},o,{color:m}),x)});
-  fx.drawImage(c,0,0)});
+ var f=document.createElement('canvas');f.width=Math.round(W*S);f.height=Math.round(H*S);var x=f.getContext('2d');applyView(x,S);
+ objs.forEach(function(o){var m=light&&o.color==='#ffffff'?'#1d2a2f':o.color;if(o.t==='graph')graph(Object.assign({},o,{color:m,dark:light?false:o.dark}),x);else stroke(Object.assign({},o,{color:m}),x)});
  return f;
 }
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){note('Не удалось сохранить в браузере')}}
 function find(id){for(var i=0;i<boards.length;i++)if(boards[i].id===id)return boards[i];return null}
-function saveRoom(){if(rid)lsSet('mb-room-'+rid,{L:L,bg:bgKind(),nm:roomName})}
+function saveRoom(){if(!rid)return;var lim=Date.now()-864e5;Object.keys(D).forEach(function(k){if(D[k].del&&D[k].v<lim)delete D[k]});lsSet('mb-room-'+rid,{D:dlist(),bg:bgKind(),nm:roomName})}
 function bcast(m){if(isHost){conns.forEach(function(c){if(c.open)c.send(m)})}else if(hostConn&&hostConn.open)hostConn.send(m)}
-function merge(k,o,ts){if(k===cid&&objs.length)return;if(!L[k]||ts>L[k].t)L[k]={o:o,t:ts}}
-function refresh(){others={};Object.keys(L).sort().forEach(function(k){if(k!==cid&&L[k].o.length)others[k]=L[k].o});rebuildOthers()}
-function doSave(){if(!rid)return;var ts=Date.now();L[cid]={o:objs.slice(),t:ts};saveRoom();bcast({t:'layer',cid:cid,o:objs,ts:ts})}
+function refresh(){rebuild();render()}
+function doSave(){saveRoom()}
 function persist(now){clearTimeout(pt);if(now){pt=0;doSave()}else pt=setTimeout(function(){pt=0;doSave()},400)}
 function sendLive(){var t=Date.now();if(t-lt<50||!rid||!cur||cur.t==='eraser')return;lt=t;bcast({t:'live',cid:cid,s:cur})}
 function setName(n){roomName=n||'';bt.textContent=rid?('Доска'+(roomName?': '+roomName:'')):''}
 function bgChanged(){saveRoom();bcast({t:'bg',bg:bgKind()})}
 function handle(m){
- if(m.t==='layer'){merge(m.cid,m.o,m.ts);live[m.cid]=null;saveRoom();refresh()}
+ if(m.t==='ops'){applyOps(m.ops)}
  else if(m.t==='live'){live[m.cid]=m.s;render()}
  else if(m.t==='bg'){bgSel.value=m.bg;drawBg(bx,dpr);saveRoom()}
  else if(m.t==='cur'){if(m.cid===pid)return;var q=pcs[m.cid]||(pcs[m.cid]={});q.name=m.name||'Гость';q.x=m.x;q.y=m.y;q.t=Date.now();drawCursors()}
  else if(m.t==='gone'){dropPc(m.cid);drawCursors()}
  else if(m.t==='all'){
-  Object.keys(m.L).forEach(function(k){merge(k,m.L[k].o,m.L[k].t)});
+  mergeAll(m.D||[]);
   if(m.bg){bgSel.value=m.bg;drawBg(bx,dpr)}if(m.nm&&!roomName)setName(m.nm);
-  if(!objs.length&&L[cid]&&L[cid].o.length)objs=L[cid].o.slice();
   if(m.P)Object.keys(m.P).forEach(function(k){if(k===pid)return;var q=pcs[k]||(pcs[k]={}),v=m.P[k];q.name=v.name||'Гость';q.x=v.x;q.y=v.y;q.t=Date.now()});
-  saveRoom();refresh();drawCursors();if(objs.length)doSave();
+  saveRoom();refresh();drawCursors();
  }
 }
 function updateNote(){note(isHost?(conns.length?'На доске участников: '+(conns.length+1):'Пока вы один на доске. Отправьте ссылку.'):(hostConn&&hostConn.open?'Вы на доске вместе с другими участниками':'Подключение…'))}
@@ -314,7 +300,7 @@ function startNet(){
  p.on('open',function(){isHost=true;updateNote()});
  p.on('connection',function(c){
   c.on('data',function(m){
-   if(m.t==='hello'){c.cid=m.pid||m.cid;conns.push(c);c.send({t:'all',L:L,bg:bgKind(),nm:roomName,P:snapP()});updateNote();sendCur()}
+   if(m.t==='hello'){c.cid=m.pid||m.cid;conns.push(c);c.send({t:'all',D:dlist(),bg:bgKind(),nm:roomName,P:snapP()});updateNote();sendCur()}
    else{handle(m);conns.forEach(function(o){if(o!==c&&o.open)o.send(m)})}
   });
   c.on('close',function(){conns=conns.filter(function(o){return o!==c});if(c.cid){dropPc(c.cid);bcast({t:'gone',cid:c.cid});drawCursors()}updateNote()});
@@ -343,16 +329,15 @@ function becomeClient(){
  });
 }
 function enterRoom(id){
- rid=id;live={};var st=lsGet('mb-room-'+id,{});L=st.L||{};objs=[];redo=[];hist=[];sel=[];
+ rid=id;live={};var st=lsGet('mb-room-'+id,{});sel=[];undoS=[];redoS=[];loadD(st);
  var b=find(id);setName((b&&b.name)||st.nm||'');
  if(st.bg){bgSel.value=st.bg;drawBg(bx,dpr)}
- if(L[cid])objs=L[cid].o.slice();
  cp.hidden=false;refresh();renderWho();askName(function(){note('Подключение…');startNet()});
 }
 function leaveRoom(){
  if(pt){clearTimeout(pt);pt=0;doSave()}
  clearTimeout(netT);try{if(peer)peer.destroy()}catch(x){}
- peer=null;hostConn=null;conns=[];isHost=false;rid=null;L={};live={};objs=[];redo=[];hist=[];sel=[];others={};setName('');note('');cp.hidden=true;npCb=null;np.hidden=true;youl.textContent='';clearPc();rebuildOthers();
+ peer=null;hostConn=null;conns=[];isHost=false;rid=null;D={};live={};objs=[];undoS=[];redoS=[];sel=[];setName('');note('');cp.hidden=true;npCb=null;np.hidden=true;youl.textContent='';clearPc();rebuildOthers();
 }
 function route(){
  var m=location.hash.match(/^#r=(b-[a-z0-9]+)$/),id=m?m[1]:null;
@@ -450,6 +435,63 @@ document.addEventListener('keydown',function(e){
  if(m){e.preventDefault();pan(m[0],m[1])}
 });
 
+
+/* ---- общая модель: каждый объект имеет id, версию v, порядок z ---- */
+function stamp(){lastV=Math.max(Date.now(),lastV+1);return lastV}
+function nid(){return cid+'-'+Date.now().toString(36)+'-'+(seq++)}
+function newer(a,b){return a.v>b.v||(a.v===b.v&&String(a.by)>String(b.by))}
+function dlist(){return Object.keys(D).map(function(k){return D[k]})}
+function tomb(id,old){return {id:id,del:1,z:old?old.z:0,v:stamp(),by:cid}}
+function rebuild(){
+ objs=dlist().filter(function(o){return !o.del}).sort(function(a,b){return a.z-b.z||(a.id<b.id?-1:1)});
+ sel=sel.map(function(o){return D[o.id]}).filter(function(o){return o&&!o.del});
+}
+function loadD(st){
+ D={};
+ if(st.D)st.D.forEach(function(o){D[o.id]=o;if(o.v>lastV)lastV=o.v});
+ else if(st.L)Object.keys(st.L).forEach(function(k){var l=st.L[k],t=l.t||1;(l.o||[]).forEach(function(o,i){var n=Object.assign({},o);n.id=k+'-L'+i;n.v=t;n.by=k;n.z=t+i/1000;D[n.id]=n})});
+ rebuild();
+}
+function afterChange(ops){rebuild();render();if(ops.length)bcast({t:'ops',ops:ops});persist()}
+function act(changes){
+ var before={},after={},ops=[];
+ changes.forEach(function(c){
+  var id=c[0],nw=c[1],old=D[id]&&!D[id].del?D[id]:null,st;
+  before[id]=old;after[id]=nw;
+  if(nw){st=Object.assign({},nw);st.id=id;st.v=stamp();st.by=cid;if(st.z==null)st.z=st.v;delete st.del}
+  else st=tomb(id,old);
+  D[id]=st;ops.push(st);
+ });
+ if(!ops.length)return;
+ undoS.push({before:before,after:after});if(undoS.length>200)undoS.shift();redoS=[];
+ afterChange(ops);
+}
+function applyMap(map){
+ var ch=[];
+ Object.keys(map).forEach(function(id){
+  var s0=map[id],st;
+  if(s0){st=Object.assign({},s0);delete st.del;st.v=stamp();st.by=cid}else st=tomb(id,D[id]);
+  D[id]=st;ch.push(st);
+ });
+ return ch;
+}
+function undo(){var a=undoS.pop();if(!a)return;var ch=applyMap(a.before);redoS.push(a);sel=[];afterChange(ch)}
+function redoF(){var a=redoS.pop();if(!a)return;var ch=applyMap(a.after);undoS.push(a);sel=[];afterChange(ch)}
+function applyOps(ops){
+ var ch=false;
+ (ops||[]).forEach(function(o){
+  if(o.v>lastV)lastV=o.v;if(o.by&&live[o.by])live[o.by]=null;
+  if(!D[o.id]||newer(o,D[o.id])){D[o.id]=o;ch=true}
+ });
+ if(ch){rebuild();render();persist()}else render();
+}
+function mergeAll(list){
+ var hm={};
+ list.forEach(function(o){hm[o.id]=o;if(o.v>lastV)lastV=o.v;if(!D[o.id]||newer(o,D[o.id]))D[o.id]=o});
+ var up=Object.keys(D).filter(function(k){return !hm[k]||newer(D[k],hm[k])}).map(function(k){return D[k]});
+ if(up.length)bcast({t:'ops',ops:up});
+}
+
 /* ---- выделение, копирование, вставка, удаление ---- */
 function bb(o){
  var h=(o.w||0)/2,x1,y1,x2,y2;
@@ -467,23 +509,29 @@ function tr(o,dx,dy){
 }
 function inBox(b,p){return p[0]>=b[0]&&p[0]<=b[2]&&p[1]>=b[1]&&p[1]<=b[3]}
 function hitSel(p){return !!p&&sel.some(function(o){return inBox(bb(o),p)})}
+function indexById(id){for(var i=0;i<objs.length;i++)if(objs[i].id===id)return i;return -1}
 function selDown(p,e){
- if(sel.length&&hitSel(p)){selMode='move';drag={x:p[0],y:p[1],orig:sel.slice(),idx:sel.map(function(o){return objs.indexOf(o)}),moved:false};ink.style.cursor='move';return}
+ if(sel.length&&hitSel(p)){selMode='move';drag={x:p[0],y:p[1],dx:0,dy:0,orig:sel.slice(),moved:false};ink.style.cursor='move';return}
  selMode='box';selBox={x1:p[0],y1:p[1],x2:p[0],y2:p[1],add:e.shiftKey,base:e.shiftKey?sel.slice():[]};
  if(!e.shiftKey)sel=[];render();
 }
 function selMove(p){
  if(selMode==='move'&&drag){
   var dx=p[0]-drag.x,dy=p[1]-drag.y;
-  if(!drag.moved){if(Math.hypot(dx,dy)*view.s<3)return;drag.moved=true;commit()}
-  drag.orig.forEach(function(o,i){if(drag.idx[i]>=0)objs[drag.idx[i]]=tr(o,dx,dy)});
-  sel=drag.idx.map(function(i){return i>=0?objs[i]:null}).filter(Boolean);
+  if(!drag.moved){if(Math.hypot(dx,dy)*view.s<3)return;drag.moved=true}
+  drag.dx=dx;drag.dy=dy;
+  drag.orig.forEach(function(o){var i=indexById(o.id);if(i>=0)objs[i]=tr(o,dx,dy)});
+  sel=drag.orig.map(function(o){var i=indexById(o.id);return i>=0?objs[i]:null}).filter(Boolean);
   render();
  }else if(selMode==='box'&&selBox){selBox.x2=p[0];selBox.y2=p[1];render()}
 }
 function selUp(){
  if(!selMode)return;
- if(selMode==='move'){var mv=drag&&drag.moved;drag=null;selMode=null;ink.style.cursor='';render();if(mv)persist(true);return}
+ if(selMode==='move'){
+  var dd=drag;drag=null;selMode=null;ink.style.cursor='';
+  if(dd&&dd.moved)act(dd.orig.map(function(o){return [o.id,tr(o,dd.dx,dd.dy)]}));else render();
+  return;
+ }
  var b=selBox,x1=Math.min(b.x1,b.x2),x2=Math.max(b.x1,b.x2),y1=Math.min(b.y1,b.y2),y2=Math.max(b.y1,b.y2),res=[];
  if(Math.hypot(b.x2-b.x1,b.y2-b.y1)*view.s<4){
   for(var i=objs.length-1;i>=0;i--){if(objs[i].t!=='eraser'&&inBox(bb(objs[i]),[b.x1,b.y1])){res=[objs[i]];break}}
@@ -502,7 +550,7 @@ function drawSel(){
  c.restore();
 }
 function copySel(){if(!sel.length)return;clip=sel.map(function(o){return JSON.parse(JSON.stringify(o))});pasteN=0;lastPk='';sync()}
-function delSel(){if(!sel.length)return;commit();objs=objs.filter(function(o){return sel.indexOf(o)<0});sel=[];render();persist(true)}
+function delSel(){if(!sel.length)return;var ch=sel.map(function(o){return [o.id,null]});sel=[];act(ch)}
 function pasteClip(at){
  if(!clip.length)return;
  var x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
@@ -510,8 +558,9 @@ function pasteClip(at){
  var c=at||[(W/2-view.x)/view.s,(H/2-view.y)/view.s],k=Math.round(c[0])+','+Math.round(c[1]);
  pasteN=(k===lastPk)?pasteN+1:0;lastPk=k;var off=pasteN*20;
  var dx=c[0]-(x0+x1)/2+off,dy=c[1]-(y0+y1)/2+off;
- commit();var nw=clip.map(function(o){return tr(o,dx,dy)});objs=objs.concat(nw);
- document.querySelector('[data-t="sel"]').click();sel=nw;render();persist(true);
+ var nw=clip.map(function(o){var n=tr(o,dx,dy);n.id=nid();delete n.z;delete n.v;delete n.by;delete n.del;return n});
+ document.querySelector('[data-t="sel"]').click();act(nw.map(function(o){return [o.id,o]}));
+ sel=nw.map(function(o){return D[o.id]}).filter(Boolean);render();
 }
 document.getElementById('selcp').onclick=copySel;
 document.getElementById('seldl').onclick=delSel;
