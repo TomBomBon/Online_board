@@ -210,8 +210,9 @@ document.getElementById('bg').onchange=function(){drawBg(bx,dpr);if(rid)bgChange
 };
 document.addEventListener('keydown',function(e){
  if(e.target.tagName==='INPUT'&&e.target.type!=='range')return;
- if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redoF():undo()}
- if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redoF()}
+ if(np&&!np.hidden)return;
+ if((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){e.preventDefault();e.shiftKey?redoF():undo()}
+ if((e.ctrlKey||e.metaKey)&&e.code==='KeyY'){e.preventDefault();redoF()}
 });
 var dl=null,msg=document.getElementById('msg');
 function layer(S,light){
@@ -277,7 +278,7 @@ function layer2(S,light){
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){note('Не удалось сохранить в браузере')}}
 function find(id){for(var i=0;i<boards.length;i++)if(boards[i].id===id)return boards[i];return null}
-function saveRoom(){if(rid)lsSet('mb-room-'+rid,{L:L,bg:bgKind(),nm:roomName,ow:ownName})}
+function saveRoom(){if(rid)lsSet('mb-room-'+rid,{L:L,bg:bgKind(),nm:roomName})}
 function bcast(m){if(isHost){conns.forEach(function(c){if(c.open)c.send(m)})}else if(hostConn&&hostConn.open)hostConn.send(m)}
 function merge(k,o,ts){if(k===cid&&objs.length)return;if(!L[k]||ts>L[k].t)L[k]={o:o,t:ts}}
 function refresh(){others={};Object.keys(L).sort().forEach(function(k){if(k!==cid&&L[k].o.length)others[k]=L[k].o});rebuildOthers()}
@@ -290,14 +291,13 @@ function handle(m){
  if(m.t==='layer'){merge(m.cid,m.o,m.ts);live[m.cid]=null;saveRoom();refresh()}
  else if(m.t==='live'){live[m.cid]=m.s;render()}
  else if(m.t==='bg'){bgSel.value=m.bg;drawBg(bx,dpr);saveRoom()}
- else if(m.t==='cur'){if(m.cid===pid)return;var q=pcs[m.cid]||(pcs[m.cid]={});q.name=m.name||'Гость';q.x=m.x;q.y=m.y;q.own=!!m.o;q.t=Date.now();if(m.o&&m.name&&ownName!==m.name){ownName=m.name;saveRoom()}drawCursors()}
+ else if(m.t==='cur'){if(m.cid===pid)return;var q=pcs[m.cid]||(pcs[m.cid]={});q.name=m.name||'Гость';q.x=m.x;q.y=m.y;q.t=Date.now();drawCursors()}
  else if(m.t==='gone'){dropPc(m.cid);drawCursors()}
  else if(m.t==='all'){
   Object.keys(m.L).forEach(function(k){merge(k,m.L[k].o,m.L[k].t)});
   if(m.bg){bgSel.value=m.bg;drawBg(bx,dpr)}if(m.nm&&!roomName)setName(m.nm);
   if(!objs.length&&L[cid]&&L[cid].o.length)objs=L[cid].o.slice();
-  if(m.ow&&!ownName)ownName=m.ow;
-  if(m.P)Object.keys(m.P).forEach(function(k){if(k===pid)return;var q=pcs[k]||(pcs[k]={}),v=m.P[k];q.name=v.name||'Гость';q.x=v.x;q.y=v.y;q.own=!!v.o;if(v.o)ownName=v.name;q.t=Date.now()});
+  if(m.P)Object.keys(m.P).forEach(function(k){if(k===pid)return;var q=pcs[k]||(pcs[k]={}),v=m.P[k];q.name=v.name||'Гость';q.x=v.x;q.y=v.y;q.t=Date.now()});
   saveRoom();refresh();drawCursors();if(objs.length)doSave();
  }
 }
@@ -309,7 +309,7 @@ function startNet(){
  p.on('open',function(){isHost=true;updateNote()});
  p.on('connection',function(c){
   c.on('data',function(m){
-   if(m.t==='hello'){c.cid=m.pid||m.cid;conns.push(c);c.send({t:'all',L:L,bg:bgKind(),nm:roomName,P:snapP(),ow:ownName});updateNote();sendCur()}
+   if(m.t==='hello'){c.cid=m.pid||m.cid;conns.push(c);c.send({t:'all',L:L,bg:bgKind(),nm:roomName,P:snapP()});updateNote();sendCur()}
    else{handle(m);conns.forEach(function(o){if(o!==c&&o.open)o.send(m)})}
   });
   c.on('close',function(){conns=conns.filter(function(o){return o!==c});if(c.cid){dropPc(c.cid);bcast({t:'gone',cid:c.cid});drawCursors()}updateNote()});
@@ -339,7 +339,7 @@ function becomeClient(){
 }
 function enterRoom(id){
  rid=id;live={};var st=lsGet('mb-room-'+id,{});L=st.L||{};objs=[];redo=[];
- var b=find(id);ownName=(b&&b.owner)||st.ow||'';setName((b&&b.name)||st.nm||'');
+ var b=find(id);setName((b&&b.name)||st.nm||'');
  if(st.bg){bgSel.value=st.bg;drawBg(bx,dpr)}
  if(L[cid])objs=L[cid].o.slice();
  cp.hidden=false;refresh();renderWho();askName(function(){note('Подключение…');startNet()});
@@ -347,7 +347,7 @@ function enterRoom(id){
 function leaveRoom(){
  if(pt){clearTimeout(pt);pt=0;doSave()}
  clearTimeout(netT);try{if(peer)peer.destroy()}catch(x){}
- peer=null;hostConn=null;conns=[];isHost=false;rid=null;L={};live={};objs=[];redo=[];others={};setName('');note('');cp.hidden=true;npCb=null;np.hidden=true;ownName='';youl.textContent='';clearPc();rebuildOthers();
+ peer=null;hostConn=null;conns=[];isHost=false;rid=null;L={};live={};objs=[];redo=[];others={};setName('');note('');cp.hidden=true;npCb=null;np.hidden=true;youl.textContent='';clearPc();rebuildOthers();
 }
 function route(){
  var m=location.hash.match(/^#r=(b-[a-z0-9]+)$/),id=m?m[1]:null;
@@ -382,21 +382,17 @@ document.getElementById('mk').onclick=function(){
 };
 
 /* ---- курсоры и имена участников, навигация ---- */
-var pid='p'+Math.random().toString(36).slice(2,10),ownName='',npCb=null,youl=document.getElementById('youl'),np=document.getElementById('np'),npi=document.getElementById('npi'),npe=document.getElementById('npe'),nph=document.getElementById('nph'),pcs={},mp=null,lastCur=0,meEl=document.getElementById('me'),whoEl=document.getElementById('who'),curEl=document.getElementById('cur');
+var pid='p'+Math.random().toString(36).slice(2,10),npCb=null,youl=document.getElementById('youl'),np=document.getElementById('np'),npi=document.getElementById('npi'),npe=document.getElementById('npe'),nph=document.getElementById('nph'),pcs={},mp=null,lastCur=0,meEl=document.getElementById('me'),whoEl=document.getElementById('who'),curEl=document.getElementById('cur');
 meEl.value=lsGet('mb-me','');
 function myName(){var n=(meEl.value||'').trim();return n||('Гость '+pid.slice(-3))}
-function isOwn(){return !!(rid&&find(rid))}
 function askName(cb){
- var b=find(rid),own=b&&b.owner;npCb=cb;npi.readOnly=!!own;
- npi.value=own||lsGet('mb-me-'+rid,'')||lsGet('mb-me','');
- nph.textContent=b?'Вы владелец этой доски: имя закреплено за вами и видно всем участникам.':'Введите имя: его увидят другие участники доски. Без имени войти нельзя.';
+ npCb=cb;npi.readOnly=false;npi.value=lsGet('mb-me-'+rid,'')||lsGet('mb-me','');
+ nph.textContent='Введите имя: его увидят другие участники доски. Без имени войти нельзя.';
  npe.textContent='';np.hidden=false;setTimeout(function(){npi.focus();npi.select()},50);
 }
 function npGo(){
  var n=npi.value.trim();if(!n){npe.textContent='Введите имя, чтобы войти на доску';npi.focus();return}
- var b=find(rid);if(b&&!b.owner){b.owner=n;lsSet('mb-boards',boards)}
- if(b)ownName=b.owner;
- meEl.value=n;youl.textContent='Вы: '+n;lsSet('mb-me',n);lsSet('mb-me-'+rid,n);saveRoom();
+ meEl.value=n;youl.textContent='Вы: '+n;lsSet('mb-me',n);lsSet('mb-me-'+rid,n);
  np.hidden=true;var f=npCb;npCb=null;renderWho();if(f)f();
 }
 document.getElementById('npb').onclick=npGo;
@@ -404,15 +400,12 @@ npi.addEventListener('keydown',function(e){if(e.key==='Enter')npGo()});
 function chip(name,col,tag,off){var c=document.createElement('span');c.className='ch'+(off?' off':'');var d=document.createElement('i');d.style.background=col;c.appendChild(d);c.appendChild(document.createTextNode(name));if(tag){var t=document.createElement('b');t.textContent=tag;c.appendChild(t)}whoEl.appendChild(c)}
 function renderWho(){
  whoEl.textContent='';if(!rid)return;
- var ks=Object.keys(pcs),own=isOwn(),ok=ks.filter(function(k){return pcs[k].own})[0];
- if(own)chip('Вы','var(--hi)','владелец');
- else{if(ok)chip(pcs[ok].name,hue(ok),'владелец');else if(ownName)chip(ownName,'#888','владелец · не в сети',true)}
- if(!own)chip('Вы','var(--hi)');
- ks.forEach(function(k){if(own||!pcs[k].own)chip(pcs[k].name,hue(k))});
+ chip('Вы','var(--hi)');
+ Object.keys(pcs).forEach(function(k){chip(pcs[k].name,hue(k))});
 }
 function hue(k){var h=0;for(var i=0;i<k.length;i++)h=(h*31+k.charCodeAt(i))%360;return 'hsl('+h+',65%,38%)'}
-function sendCur(){if(!rid||npCb)return;lastCur=Date.now();bcast({t:'cur',cid:pid,name:myName(),o:isOwn()?1:0,x:mp?mp[0]:null,y:mp?mp[1]:null})}
-function snapP(){var o={};Object.keys(pcs).forEach(function(k){o[k]={name:pcs[k].name,o:pcs[k].own?1:0,x:pcs[k].x,y:pcs[k].y}});return o}
+function sendCur(){if(!rid||npCb)return;lastCur=Date.now();bcast({t:'cur',cid:pid,name:myName(),x:mp?mp[0]:null,y:mp?mp[1]:null})}
+function snapP(){var o={};Object.keys(pcs).forEach(function(k){o[k]={name:pcs[k].name,x:pcs[k].x,y:pcs[k].y}});return o}
 function dropPc(k){var q=pcs[k];if(q&&q.el&&q.el.parentNode)q.el.parentNode.removeChild(q.el);delete pcs[k]}
 function clearPc(){Object.keys(pcs).forEach(dropPc);whoEl.textContent=''}
 function drawCursors(){
@@ -421,12 +414,11 @@ function drawCursors(){
   var q=pcs[k];names.push(q.name);
   if(!q.el){
    var d=document.createElement('div'),col=hue(k);d.className='pc';
-   d.innerHTML='<svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M1 1 L1 16 L5 12.5 L8 19 L10.5 18 L7.5 11.5 L13 11.5 Z" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"></path></svg>';
-   d.querySelector('path').style.fill=col;
-   var sp=document.createElement('span');sp.className='nm';sp.style.background=col;d.appendChild(sp);
+   d.innerHTML='<svg width="16" height="22" viewBox="0 0 16 22" aria-hidden="true"><path d="M1 1 V17.5 L5.2 13.6 L8.2 20.2 L10.8 19 L7.9 12.6 L13.4 12.6 Z" fill="#fff" stroke="#000" stroke-width="1" stroke-linejoin="miter"></path></svg>';
+      var sp=document.createElement('span');sp.className='nm';sp.style.background=col;d.appendChild(sp);
    q.el=d;q.nm=sp;curEl.appendChild(d);
   }
-  q.nm.textContent=q.name+(q.own?' · владелец':'');
+  q.nm.textContent=q.name;
   if(q.x==null||q.y==null){q.el.style.display='none';return}
   var px=q.x*view.s+view.x,py=q.y*view.s+view.y;
   q.el.style.display='';q.el.classList.toggle('low',py<26);
